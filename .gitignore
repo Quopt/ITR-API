@@ -1,0 +1,28 @@
+# Local configuration with real credentials.
+# Start from instance/application.cfg.example (development) or
+# instance/application.cfg.template (Docker, filled in by prepareITR.sh).
+instance/application.cfg
+
+# Runtime data created by the API
+instance/cache/
+instance/log/
+instance/translations/
+api_refresh_date.txt
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+*.egg-info/
+build/
+dist/
+
+# IDE and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini
