@@ -1196,7 +1196,14 @@ def sessionteststaking_get_id(sessionid, identity):
                                                                                      identity,
                                                                                      'Results,Scores,TestStart,TestEnd,PercentageOfQuestionsAnswered,TotalTestTime,Status,CurrentPage,TotalPages,PluginData')
 
-        sessionTestPostTrigger(company_id, id_of_user, identity, langcode, app_instance_path())
+        # the saved state is known here, so the trigger does not need to read the record again for an unfinished test
+        known_state = None
+        if isinstance(to_return, tuple) and len(to_return) == 2 and to_return[1] == 200:
+            known_state = {"Status": data_dict.get("Status", jsonObj["Status"]),
+                           "CurrentPage": data_dict.get("CurrentPage", jsonObj["CurrentPage"]),
+                           "SessionID": jsonObj["SessionID"],
+                           "TestID": jsonObj["TestID"]}
+        sessionTestPostTrigger(company_id, id_of_user, identity, langcode, app_instance_path(), known_state)
 
         return to_return
 

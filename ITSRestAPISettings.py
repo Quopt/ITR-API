@@ -18,6 +18,7 @@ import ITSRestAPIORMExtensions
 from sqlalchemy.orm import sessionmaker
 import json
 import ITSHelpers
+from ITSCache import ITRMemCache
 
 settings_loaded = False
 settings_cache = {}
@@ -58,8 +59,27 @@ def write_setting(customer_id, setting_name, setting_value, par_protected):
             session.add(param)
         else:
             param.ParValue = setting_value
+    # a cached value of get_setting_for_customer may be outdated now
+    ITRMemCache.reset_cache()
 
 def get_setting_for_customer(customer_id, setting_name, check_master_db_too, consultant_id):
+    # Settings are read on many calls (for example three limits on every saved screen of a candidate),
+    # so the result is kept in the memory cache for 1 minute (ITRMemCache default). Changing a setting
+    # through /systemsettings or write_setting resets the cache of this process; another API process
+    # (internal or public API) sees the change within a minute.
+    # Empty results are not cached: code such as ITSEncrypt reads a setting, finds it empty and then creates
+    # it, and must see a value written meanwhile by another process.
+    cache_key = 'get_setting_for_customer.' + str(customer_id) + '.' + str(setting_name) + '.' + \
+                str(check_master_db_too) + '.' + str(consultant_id)
+    cached = ITRMemCache.check_in_cache(cache_key)
+    if cached is not None:
+        return cached
+    value = get_setting_for_customer_from_db(customer_id, setting_name, check_master_db_too, consultant_id)
+    if value is not None and str(value) != "":
+        ITRMemCache.add_to_cache(cache_key, value)
+    return value
+
+def get_setting_for_customer_from_db(customer_id, setting_name, check_master_db_too, consultant_id):
     global settings_cache
 
     setting_value = get_setting(setting_name)

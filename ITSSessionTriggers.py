@@ -27,11 +27,23 @@ from ITSRestAPIORMExtendedFunctions import *
 import ITSTranslate
 import ITSHelpers
 
-def sessionTestPostTrigger(company_id, id_of_user, identity, langcode, app_instance_path):
-    temp_test = ITSRestAPIORMExtensions.ClientSessionTest().return_single_object(request,
-                                                                                 ITR_minimum_access_levels.for_all,
-                                                                                 identity)
-    json_obj = json.loads(temp_test.data)
+def sessionTestPostTrigger(company_id, id_of_user, identity, langcode, app_instance_path, known_state=None):
+    # known_state: optional dict with Status, CurrentPage, SessionID and TestID of the session test as it was
+    # just saved by the caller. For a test that is not finished (Status < 30) only these four fields are used
+    # (for the audit trail), so the record does not have to be read again on every saved screen.
+    # In all other cases the record is read from the database, as before.
+    json_obj = None
+    if known_state is not None:
+        try:
+            if int(known_state["Status"]) < 30:
+                json_obj = known_state
+        except:
+            json_obj = None
+    if json_obj is None:
+        temp_test = ITSRestAPIORMExtensions.ClientSessionTest().return_single_object(request,
+                                                                                     ITR_minimum_access_levels.for_all,
+                                                                                     identity)
+        json_obj = json.loads(temp_test.data)
 
     if int(json_obj["Status"]) >= 30:
         # save as anonymous data
