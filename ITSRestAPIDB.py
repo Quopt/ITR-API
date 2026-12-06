@@ -277,7 +277,7 @@ def run_db_script(db_engine_object, db_name, file_name, sql_path):
             if using_transaction:
                 connection.commit()
     except Exception as e:
-        app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+        app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
 
 def migrate_db(db_engine, db_name, current_version, db_id):
     global new_company_id, admin_user_id

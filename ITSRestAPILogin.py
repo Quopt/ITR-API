@@ -89,7 +89,7 @@ def login_user(user_id, user_password, company_id=""):
                     password = recs[2]
                     is_test_taking_user = recs[3]
     except Exception as e:
-        app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+        app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
 
     app_log.info('Number of companies found : %s', str(number_of_companies))
     if number_of_companies == 1:
@@ -147,7 +147,7 @@ def get_user_secret(user_id, company_id, create_when_needed):
 
             return True, mfa_secret
     except Exception as e:
-        app_log.error('Unexpected exception', e, exc_info=True)
+        app_log.error('Unexpected exception: %s', e, exc_info=True)
         return False, ""
 
 def check_if_user_account_is_valid(user_id):
@@ -168,7 +168,7 @@ def check_if_user_account_is_valid(user_id):
                 last_logged_in_company_id = recs[0]
                 number_of_companies = number_of_companies + 1
     except Exception as e:
-        app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+        app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
 
     if number_of_companies == 1:
         return LoginUserResult.ok
@@ -206,7 +206,7 @@ def create_session_token(user_id, company_id, login_token_type):
             connection.exec_driver_sql(tempStr,
                     dict(token=token, user_id=user_id, company_id=company_id, test_taking_user=test_taking_user, token_session_id=token_session_id) )
     except Exception as e:
-        app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+        app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
 
     return token
 
@@ -233,7 +233,7 @@ def check_session_token(token_id):
                     tempStr = 'update "SecurityWebSessionTokens" set "TokenValidated" = now() where "Token" = %(token_id)s and "TokenValidated"::time < ( now()::time - INTERVAL \'59 secs\' )'
                     connection.exec_driver_sql(tempStr, dict(token_id=token_id))
         except Exception as e:
-            app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+            app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
         ITRMemCache.add_to_cache("check_session_token."+str(token_id), { "number_of_tokens": number_of_tokens})
         return number_of_tokens == 1
     else:
@@ -247,7 +247,7 @@ def delete_session_token(token_id):
         with connection.engine.begin() as conn:
             conn.exec_driver_sql(tempStr, (token_id))
     except Exception as e:
-        app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+        app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
 
 check_for_dead_tokens_last_check = datetime.datetime.now().strftime("%H:%M")
 def check_for_dead_tokens(connection):
@@ -293,7 +293,7 @@ def get_company_with_session_token(token_id):
                     tempStr = 'update "SecurityWebSessionTokens" set "TokenValidated" = now() where "Token" = %(token_id)s and "UserID" = %(user_id)s'
                     connection.exec_driver_sql(tempStr, dict(token_id=token_id, user_id=user_id))
         except Exception as e:
-            app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+            app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
         ITRMemCache.add_to_cache("get_company_with_session_token."+str(token_id), {"company_id": company_id })
         return company_id
     else:
@@ -321,7 +321,7 @@ def get_info_with_session_token(token_id):
                 token_validated = recs[2]
                 token_session_id = recs[3]
     except Exception as e:
-        app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+        app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
 
     ITRMemCache.add_to_cache('get_info_with_session_token.' + token_id, {
         "company_id": company_id,
@@ -378,7 +378,7 @@ def get_id_of_user_with_token_and_company_id(user_id, company_id):
                 is_password_manager = recs[9]
                 is_researcher = recs[10]
     except Exception as e:
-        app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+        app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
 
     ITRMemCache.add_to_cache('get_id_of_user_with_token_and_company_id.' + str(user_id) + '.' + str(company_id), {
         "id_of_user": id_of_user,
@@ -470,7 +470,7 @@ def update_user_password(user_id, new_password, user_guid = ""):
                 with clientconnection.engine.begin() as conn:
                     conn.exec_driver_sql(tempStr, dict(user_guid=user_guid))
     except Exception as e:
-        app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+        app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
 
 def delete_session_token(token_id):
     connection = ITSRestAPIDB.get_db_engine_connection()
@@ -481,7 +481,7 @@ def delete_session_token(token_id):
         with connection.engine.begin() as conn:
             conn.exec_driver_sql(tempStr, dict(token_id=token_id))
     except Exception as e:
-        app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+        app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
 
 def delete_all_company_users(company_id):
     if company_id != "":
@@ -493,7 +493,7 @@ def delete_all_company_users(company_id):
             with connection.engine.begin() as conn:
                 conn.exec_driver_sql(tempStr, dict(company_id=company_id))
         except Exception as e:
-            app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+            app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
 
 def change_token_company(token_id, company_id):
     connection = ITSRestAPIDB.get_db_engine_connection()
@@ -504,7 +504,7 @@ def change_token_company(token_id, company_id):
         with connection.engine.begin() as conn:
             conn.exec_driver_sql(tempStr, dict(company_id=company_id, token_id=token_id))
     except Exception as e:
-        app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+        app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
 
     # check if the database exists, otherwise create
     # (the engine is shared and cached: no dispose(), see ITSRestAPIDB.get_db_engine_connection)

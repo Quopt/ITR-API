@@ -1795,7 +1795,7 @@ def creditusagespermonth_get():
             if a == []:
                 a.append({'Year': '2000', 'Month': '1', 'Ticks': '0', 'DiscountedTicks': '0'})
         except Exception as e:
-            app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+            app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
         return ITSRestAPIDB.query_array_to_jsonify(a)
     else:
         return "404", "No valid session token"
@@ -1825,7 +1825,7 @@ def creditusagespermonthforall_get(year):
             if a == []:
                 a.append({'Year': '2000', 'Month': '1', 'Ticks': '0', 'DiscountedTicks': '0'})
         except Exception as e:
-            app_log.error('Unexpected and unhandled exception', e, exc_info=True)
+            app_log.error('Unexpected and unhandled exception: %s', e, exc_info=True)
         return ITSRestAPIDB.query_array_to_jsonify(a)
     else:
         return "404", "No valid session token"
