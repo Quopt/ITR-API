@@ -533,7 +533,7 @@ def clone_user_login(user_id, user_guid, old_company_id, new_company_id):
                     "MayWorkWithOwnObjectsOnly", "SecurityTemplateID", "HasPersonalCreditPool", "CurrentPersonalCreditLevel",
                     "PluginData","IsPasswordManager")
                 select
-                %(new_user_guid)s, %(new_company_id)s, "Email", '22CentigradeInArequipaToday' as "Password", "UserOpeningsScreen", "UserName", "UserRights", "UserParameters", "PreferredLanguage", "MailAddress", "VisitingAddress", "InvoiceAddress", "InformationAddress", "Remarks", "PasswordExpirationDate", "StartDateLicense", "EndDateLicense", "LastLoginDateTime", "LastRefreshDateTime", "IsMasterUser", "IsTestTakingUser", "IsOfficeUser", "IsOrganisationSupervisor", "IsTestAuthor", "IsReportAuthor", "IsTestScreenTemplateAuthor", "IsTranslator", "MayOrderCredits", "MayWorkWithBatteriesOnly", "DoNotRenewLicense", "Active", "UserCulture", "SessionPool", "MayWorkWithOwnObjectsOnly", "SecurityTemplateID", "HasPersonalCreditPool", "CurrentPersonalCreditLevel", "PluginData", "IsPasswordManager"
+                %(new_user_guid)s, %(new_company_id)s, "Email", %(initial_password)s as "Password", "UserOpeningsScreen", "UserName", "UserRights", "UserParameters", "PreferredLanguage", "MailAddress", "VisitingAddress", "InvoiceAddress", "InformationAddress", "Remarks", "PasswordExpirationDate", "StartDateLicense", "EndDateLicense", "LastLoginDateTime", "LastRefreshDateTime", "IsMasterUser", "IsTestTakingUser", "IsOfficeUser", "IsOrganisationSupervisor", "IsTestAuthor", "IsReportAuthor", "IsTestScreenTemplateAuthor", "IsTranslator", "MayOrderCredits", "MayWorkWithBatteriesOnly", "DoNotRenewLicense", "Active", "UserCulture", "SessionPool", "MayWorkWithOwnObjectsOnly", "SecurityTemplateID", "HasPersonalCreditPool", "CurrentPersonalCreditLevel", "PluginData", "IsPasswordManager"
                 from
                 "SecurityUsers"
                 where
@@ -542,7 +542,9 @@ def clone_user_login(user_id, user_guid, old_company_id, new_company_id):
                 new_user_guid =  uuid.uuid4()
                 #connection.execution_options(isolation_level="AUTOCOMMIT").execute(query,
                 #      new_user_guid, new_company_id, user_guid)
-                conn.exec_driver_sql(query, dict( new_user_guid=new_user_guid, new_company_id=new_company_id, user_guid=user_guid))
+                # initial password: ITR_ADMIN_PASSWORD (hashed) or the historic fixed value, see ITSRestAPIDB.get_initial_password
+                conn.exec_driver_sql(query, dict( new_user_guid=new_user_guid, new_company_id=new_company_id, user_guid=user_guid,
+                    initial_password=ITSRestAPIDB.get_initial_password(new_user_guid)))
                 conn.commit()
 
                 # now copy this login to the client database

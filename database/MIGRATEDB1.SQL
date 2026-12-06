@@ -1501,7 +1501,7 @@ CREATE OR REPLACE VIEW ViewClientSessionTestsWithPerson AS
 insert into "SecurityCompanies" ("ID", "CompanyName", "CompanyCountry", "InternationalVATNr", "CompanyLogo", "ContactPerson","ContactPhone","ContactEMail", "YearlyLicenseFee","YearlyLicenseDiscount","InvoiceCurrency") values ( '%NEWCOMPANYID%', 'ITRHelpdesk', 'Netherlands','','','','','',0,0,'Euro')
 
 insert into "SecurityUsers" ("ID", "CompanyID", "Email", "UserName", "Password", "IsMasterUser", "IsOfficeUser", "IsOrganisationSupervisor", "IsTestAuthor", "IsReportAuthor", "IsTestScreenTemplateAuthor", "IsTranslator")
-values('%ADMINUSERID%', '%NEWCOMPANYID%', 'Admin', 'Admin', '22CentigradeInArequipaToday', TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE)
+values('%ADMINUSERID%', '%NEWCOMPANYID%', 'Admin', 'Admin', '%ADMINPASSWORD%', TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE)
 
 insert into "SystemParam" values( 'DBVersion','2', TRUE )
 

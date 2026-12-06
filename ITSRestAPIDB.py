@@ -22,6 +22,7 @@ from sqlalchemy.pool import Pool, NullPool
 import sqlalchemy_utils
 from flask import *
 import uuid
+import hashlib
 import threading
 import time
 
@@ -211,6 +212,22 @@ def create_db(db_name):
 
 new_company_id = uuid.uuid4()
 admin_user_id = uuid.uuid4()
+
+# Historic fixed initial password of the Admin account and of cloned logins.
+# Kept for backwards compatibility: it is used when ITR_ADMIN_PASSWORD is not set or empty.
+DEFAULT_INITIAL_PASSWORD = '22CentigradeInArequipaToday'
+
+def get_initial_password(user_guid):
+    # Initial password for a new login (the Admin account of a new database, or a login cloned
+    # to another organisation). ITR_ADMIN_PASSWORD comes from the environment (.env of the Docker
+    # stack) or application.cfg. When it is set, the password is stored hashed for this user,
+    # exactly as ITSRestAPILogin.generate_hashed_password does; login accepts both forms.
+    # Not set, empty or only spaces: the historic fixed value, in plain text as before.
+    new_password = ITSRestAPISettings.get_setting('ITR_ADMIN_PASSWORD')
+    if new_password is None or str(new_password).strip() == "":
+        return DEFAULT_INITIAL_PASSWORD
+    return hashlib.sha512((str(new_password) + str(user_guid)).encode('utf-8')).hexdigest()
+
 def run_db_script(db_engine_object, db_name, file_name, sql_path):
     sql_command = ""
     db_tablespace =  ""
@@ -239,6 +256,9 @@ def run_db_script(db_engine_object, db_name, file_name, sql_path):
                             sql_command_subst = sql_command_subst.replace('%TABLESPACE%', db_tablespace )
                             sql_command_subst = sql_command_subst.replace('%NEWCOMPANYID%', str(new_company_id))
                             sql_command_subst = sql_command_subst.replace('%ADMINUSERID%', str(admin_user_id))
+                            if '%ADMINPASSWORD%' in sql_command_subst:
+                                # hex digest or the historic fixed value: never contains a quote
+                                sql_command_subst = sql_command_subst.replace('%ADMINPASSWORD%', get_initial_password(admin_user_id))
                             #app_log.info(' %s > %s' % (db_name, sql_command_subst))
                             #db_engine_object.execution_options(isolation_level="AUTOCOMMIT").execute(sql_command_subst)
                             connection.exec_driver_sql(sql_command_subst)
