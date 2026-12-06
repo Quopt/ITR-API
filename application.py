@@ -3105,8 +3105,13 @@ def start_waitress():
     global waitress_thread, limiter
     init_app_log()
 
-    # init compression for static files
-    compress.init_app(app)
+    # Compression of API responses in Python (Flask-Compress). API_COMPRESSION = 'N' (environment or application.cfg)
+    # switches it off when a web server in front compresses instead: the Docker installation lets nginx compress
+    # (gzip_proxied any), which costs much less processor time. Not set: compressed here, as before.
+    if str(ITSRestAPISettings.get_setting('API_COMPRESSION')).strip().upper() != 'N':
+        compress.init_app(app)
+    else:
+        app_log.info('API_COMPRESSION is N: responses are not compressed by the API')
 
     # init rate limiter per browser id for 10 calls/sec
     default_limit = "10/second"

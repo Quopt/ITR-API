@@ -42,7 +42,7 @@ app_log.addHandler(log_handler)
 app_log.addHandler(ttylog)
 
 def init():
-    global log_handler_backup_count, ttylog, app_log, its_logging_initialised, filemode, log_file
+    global log_handler_backup_count, ttylog, app_log, its_logging_initialised, filemode, log_file, log_handler
 
     if not os.path.exists(os.path.dirname(log_file)):
         os.makedirs(os.path.dirname(log_file))
@@ -58,6 +58,14 @@ def init():
     else:
         log_handler_backup_count = int(log_handler_backup_count)
 
+    # Replace the file handler created at import time instead of adding a second one for the same file:
+    # with two handlers every message was written to ITR_API.log twice, and both rotated the same file.
+    # (ttylog is the same object both times, so logging.addHandler already ignored the second add.)
+    app_log.removeHandler(log_handler)
+    try:
+        log_handler.close()
+    except:
+        pass
     log_handler = RotatingFileHandler(log_file, mode=filemode, maxBytes=5 * 1024 * 1024,
                                      backupCount=log_handler_backup_count, encoding=None, delay=0)
     log_handler.setFormatter(log_formatter)
