@@ -15,8 +15,9 @@ USETABLESPACE = 'N'
 USETABLESPACEPOSTFIX = ''
 CONNECTIONPOOLSIZE=5
 CONNECTIONLOGGING='N'
-# nginx compresses the API responses (gzip_proxied any in ITR-Docker nginx.A), so the API does not
-API_COMPRESSION='N'
+# nginx compresses the API responses (gzip_proxied any in ITR-Docker nginx.A), so the API does not.
+# Y only where the web server in front does not compress (for example IIS without dynamic compression).
+COMPRESS_API_RESPONSES='N'
 
 WEBFOLDER='/usr/share/nginx/html'
 EXTERNALAPIFOLDER='/etc/ITR/Public-API'
