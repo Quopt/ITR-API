@@ -1346,7 +1346,7 @@ def group_session_delete(identity):
                 conn.exec_driver_sql(tempStr)
             #connection.execution_options(isolation_level="AUTOCOMMIT").execute(tempStr)
         finally:
-            connection.dispose()
+            pass  # shared cached engine: no dispose() (CHG-004 item 16)
 
         return "ok"
     else:
@@ -1398,7 +1398,7 @@ def archive_group_status_toggle(request, session_id, archive_status):
                 else:
                     ORMExtendedFunctions.remove_unnecessary_user_logins(company_id, thisuser)
         finally:
-            connection.dispose()
+            pass  # shared cached engine: no dispose() (CHG-004 item 16)
         return True
     else:
         return False

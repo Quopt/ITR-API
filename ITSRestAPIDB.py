@@ -110,7 +110,9 @@ def get_db_engine_connection(db_name="", create_db_if_it_does_not_exist = True):
         if db_connectionpoolsize <= 0:
             db_engine_object = sqlalchemy.create_engine(db_full_connect_string, poolclass=NullPool)
         else:
-            db_engine_object = sqlalchemy.create_engine(db_full_connect_string, max_overflow=db_connectionpoolsize, pool_size=db_connectionpoolsize)
+            # pool_pre_ping: a pooled connection that was broken (for example by a database restart) is replaced
+            # before use instead of failing the request
+            db_engine_object = sqlalchemy.create_engine(db_full_connect_string, max_overflow=db_connectionpoolsize, pool_size=db_connectionpoolsize, pool_pre_ping=True)
         db_engines_created[db_full_connect_string] = db_engine_object
         # enable sql alchemy query logging
         if db_connectionlogging == "INFO":
@@ -160,8 +162,10 @@ def get_db_engine_connection(db_name="", create_db_if_it_does_not_exist = True):
                 app_log.info('Exception on db version check %s', ''.join(' ' + line for line in lines))
             #sem.release()
 
-    db_engine_object.dispose()
-
+    # The engine is cached in db_engines_created and shared by all requests, so its connection pool must stay.
+    # Do not call dispose() here: in SQLAlchemy 2.0 it replaces the pool on every call, which made
+    # CONNECTIONPOOLSIZE ineffective and left connections open in abandoned pools until PostgreSQL
+    # refused new clients (CHG-004 item 16).
     return db_engine_object
 
 

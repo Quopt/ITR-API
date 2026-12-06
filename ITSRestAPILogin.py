@@ -507,8 +507,8 @@ def change_token_company(token_id, company_id):
         app_log.error('Unexpected and unhandled exception', e, exc_info=True)
 
     # check if the database exists, otherwise create
+    # (the engine is shared and cached: no dispose(), see ITSRestAPIDB.get_db_engine_connection)
     connection = ITSRestAPIDB.get_db_engine_connection_client(company_id)
-    connection.dispose()
 
 def clone_user_login(user_id, user_guid, old_company_id, new_company_id):
     connection = ITSRestAPIDB.get_db_engine_connection()

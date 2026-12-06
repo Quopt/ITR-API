@@ -231,7 +231,7 @@ class ORMExtendedFunctions:
                             qry = conn.execute(stmt)
                             a = qry.mappings().fetchall()
                     finally:
-                        qry_session.dispose()
+                        pass  # shared cached engine: no dispose() (CHG-004 item 16)
             except:
                 exc_type, exc_value, exc_traceback = sys.exc_info()
                 lines = traceback.format_exception(exc_type, exc_value, exc_traceback)
@@ -247,7 +247,7 @@ class ORMExtendedFunctions:
                 exc_type, exc_value, exc_traceback = sys.exc_info()
                 lines = traceback.format_exception(exc_type, exc_value, exc_traceback)
                 app_log.error('Query on master failed :  %s', ''.join(' ' + line for line in lines))
-            qry_session_master.dispose()
+            pass  # shared cached engine: no dispose() (CHG-004 item 16)
             c = a + b
             return c
         else:
@@ -259,7 +259,7 @@ class ORMExtendedFunctions:
             except:
                 app_log.error("Query could not be executed : %s", final_select)
             finally:
-                qry_session.dispose()
+                pass  # shared cached engine: no dispose() (CHG-004 item 16)
             return a
 
     def common_paginated_read_request(self, request, required_minimum_access_level, additional_filter="",
