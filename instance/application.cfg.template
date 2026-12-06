@@ -1,4 +1,11 @@
-DBCONNECTSTRING = 'postgres:$PG_PASSWORD@itr-postgresql${INSTANCE_SUFFIX}:5432/'
+# Template for the Docker installation. prepareITR.sh (ITR-Docker) fills in the instance values
+# with envsubst and writes the result to /data/ITR-data/instance<n>/application.cfg, which both API
+# containers use. This file is Python (read with Flask config.from_pyfile).
+# The database password is not stored in this file: it is read from the environment variable
+# PG_PASSWORD, which the Docker stack passes from its .env file to the API containers.
+# A literal password in an existing application.cfg keeps working.
+import os
+DBCONNECTSTRING = 'postgres:' + os.environ.get('PG_PASSWORD', '') + '@itr-postgresql${INSTANCE_SUFFIX}:5432/'
 DBENGINE = 'postgresql+psycopg2://'
 DBPREFIX = '$DBPREFIX'
 DBFOLDER = ''
