@@ -208,6 +208,7 @@ def sessionTestPostTrigger(company_id, id_of_user, identity, langcode, app_insta
 
         # invoice the test
         if int(json_obj["Status"]) == 30:
+            billed_now = False
             with ITSRestAPIDB.session_scope("") as mastersession:
                 with ITSRestAPIDB.session_scope(company_id) as clientsession:
                     # loop through all tests
@@ -323,6 +324,7 @@ def sessionTestPostTrigger(company_id, id_of_user, identity, langcode, app_insta
 
                             if invoicing_ok:
                                 clientsessiontest.Billed = True
+                                billed_now = True
 
                     # if this is a commercial test then invoice in currency using the invoice server
                     # TO DO
@@ -349,6 +351,10 @@ def sessionTestPostTrigger(company_id, id_of_user, identity, langcode, app_insta
                     ITSMailer.send_mail(company_id, translatedSubject % this_company.CurrentCreditLevel,
                                         translatedMail,
                                         this_company.ContactEMail, consultant_id=id_of_user)
+
+            # CHG-001: a later billing (office or RetrieveSession) can make a finished session complete
+            if billed_now:
+                session_callback_if_due(company_id, json_obj["SessionID"])
     else:
         with ITSRestAPIDB.session_scope(company_id) as qry_session:
             # always save an audit trail record
@@ -414,6 +420,9 @@ def sessionPostTrigger(company_id, id_of_user, identity, data_dict, request, lan
             new_audit_trail.CreateDate = datetime.now(timezone.utc)
             clientsession.add(new_audit_trail)
 
+        # CHG-001: after the transaction above is committed (status 31), so the callback sees the saved session
+        session_callback_if_due(company_id, identity)
+
     else:
         with ITSRestAPIDB.session_scope(company_id) as qry_session:
             sess = qry_session.query(ITSRestAPIORMExtensions.ClientSession).filter(
@@ -434,6 +443,90 @@ def sessionPostTrigger(company_id, id_of_user, identity, data_dict, request, lan
             new_audit_trail.CreateDate = datetime.now(timezone.utc)
             qry_session.add(new_audit_trail)
 
-            if sess:
-                ORMExtendedFunctions.remove_unnecessary_user_logins(company_id, sess.PersonID)
+            session_person = sess.PersonID if sess else None
+            session_open = bool(sess) and sess.Active and int(sess.Status) < 30
 
+        # CHG-001 (decision 62): a session that is open again (restart, new session) gets its candidate login back;
+        # otherwise the clean-up as before. Outside the transaction above, which still holds the session row.
+        if session_person is not None:
+            if session_open:
+                ORMExtendedFunctions.reactivate_archived_user_logins(company_id, session_person)
+            else:
+                ORMExtendedFunctions.remove_unnecessary_user_logins(company_id, session_person)
+
+        # CHG-001: a later save of a finished session; sends the callback again after CallbackResult was emptied
+        session_callback_if_due(company_id, identity)
+
+# CHG-001 (§4.4c, decisions 38-44, 60, 64, 65): one HTTP GET on the CallbackURL of the organisation when a session is
+# finished and every session test is billed. Inline, no thread or timer, at most 3 seconds in total, no retry.
+CALLBACK_TIMEOUT_SECONDS = 3
+CALLBACK_CONTAINER_SESSION_TYPES = (100, 1000, 200, 1200)
+
+def session_callback_if_due(company_id, session_id):
+    try:
+        with ITSRestAPIDB.session_scope("") as mastersession:
+            company = mastersession.query(ITSRestAPIORMExtensions.SecurityCompany).filter(
+                ITSRestAPIORMExtensions.SecurityCompany.ID == company_id).first()
+            callback_url = "" if company is None else str(company.CallbackURL or "").strip()
+        if callback_url == "":
+            return
+
+        # claim the callback: CallbackResult is written before the request is sent, so it is never sent twice;
+        # RetrievedAt and RetrievedHtmlAt are emptied in the same save, so the results can be fetched right after the callback
+        started = datetime.now()
+        engine = ITSRestAPIDB.get_db_engine_connection_client(company_id, False)
+        with engine.begin() as conn:
+            claimed = conn.exec_driver_sql(
+                'update "ClientSessions" set "CallbackResult" = %(result)s, "RetrievedAt" = null, "RetrievedHtmlAt" = null '
+                'where "ID" = %(id)s and "CallbackResult" = \'\' and "Status" >= 30 '
+                'and "SessionType" not in (100, 1000, 200, 1200) '
+                'and not exists (select 1 from "ClientSessionTests" where "SessionID" = %(id)s and not "Billed") '
+                'returning "ID"',
+                dict(id=str(session_id), result=started.isoformat(timespec='seconds') + " calling")).first()
+        if claimed is None:
+            return
+
+        result = call_callback_url(callback_url, str(session_id), started)
+        with engine.begin() as conn:
+            conn.exec_driver_sql('update "ClientSessions" set "CallbackResult" = %(result)s where "ID" = %(id)s',
+                                 dict(id=str(session_id), result=started.isoformat(timespec='seconds') + " " + result))
+        app_log.info('Callback for session %s of company %s: %s', session_id, company_id, result)
+    except Exception as e:
+        app_log.error('Callback for session %s of company %s could not be made: %s', session_id, company_id, str(e))
+
+def call_callback_url(callback_url, session_id, started):
+    import http.client
+    import socket
+    import time
+    import urllib.parse
+    deadline = time.monotonic() + CALLBACK_TIMEOUT_SECONDS
+    connected = False
+    conn = None
+    try:
+        parts = urllib.parse.urlsplit(callback_url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return "failed: not a valid http or https URL"
+        path = parts.path if parts.path != "" else "/"
+        query = parts.query + ("&" if parts.query != "" else "") + "SessionID=" + urllib.parse.quote(session_id)
+        connection_class = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+        conn = connection_class(parts.hostname, parts.port, timeout=CALLBACK_TIMEOUT_SECONDS)
+        conn.connect()
+        connected = True
+        conn.sock.settimeout(max(0.1, deadline - time.monotonic()))
+        conn.request("GET", path + "?" + query, headers={"User-Agent": "ITR callback"})
+        conn.sock.settimeout(max(0.1, deadline - time.monotonic()))
+        # redirects are not followed: the status of the first answer is stored
+        response = conn.getresponse()
+        return "HTTP " + str(response.status)
+    except (socket.timeout, TimeoutError):
+        if connected:
+            return "delivered, no answer within " + str(CALLBACK_TIMEOUT_SECONDS) + " s"
+        return "failed: no connection within " + str(CALLBACK_TIMEOUT_SECONDS) + " s"
+    except Exception as e:
+        return "failed: " + (type(e).__name__ + " " + str(e))[:150]
+    finally:
+        try:
+            if conn is not None:
+                conn.close()
+        except Exception:
+            pass

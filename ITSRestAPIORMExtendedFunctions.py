@@ -41,6 +41,10 @@ class ITR_minimum_access_levels(Enum):
 
 
 class ORMExtendedFunctions:
+    # CHG-001: fields that the generic save (change_single_object) never changes. Empty by
+    # default, so only the classes that set it are affected.
+    fields_not_changeable = set()
+
     def paginated_query_no_orm(self, client_database_id="", start_page=1, page_size=25, filter_expression="",
                                record_filter=[],
                                sort_fields=[],
@@ -640,6 +644,11 @@ class ORMExtendedFunctions:
                                 pass
                         data_dict = new_dict
 
+                    # CHG-001: fields that may never be changed through the generic save
+                    if len(object_to_query.fields_not_changeable) > 0:
+                        not_changeable = [f.upper() for f in object_to_query.fields_not_changeable]
+                        data_dict = {k: v for k, v in data_dict.items() if str(k).upper() not in not_changeable}
+
                     for data_line in data_dict:
                         try:
                             setattr(located_object,data_line,data_dict[data_line])
@@ -776,7 +785,7 @@ class ORMExtendedFunctions:
 
     @staticmethod
     def session_post_trigger_delete(session_id, company_id, id_of_user):
-        ORMExtendedFunctions.remove_unnecessary_user_logins(company_id, id_of_user)
+        ORMExtendedFunctions.remove_unnecessary_user_logins(company_id, id_of_user, session_deleted=True)
         # remove linked stored reports
         with ITSRestAPIDB.session_scope(company_id) as clientsession:
             clientsession.query(ITSRestAPIORMExtensions.ClientGeneratedReport).filter(
@@ -788,24 +797,75 @@ class ORMExtendedFunctions:
 
 
     @staticmethod
-    def remove_unnecessary_user_logins(company_id, id_of_user):
+    def person_session_counts(clientsession, id_of_user):
+        # CHG-001 (decision 62, §4.3d): (open, active, all) sessions of a person. Open = active and Status < 30.
+        base = clientsession.query(ITSRestAPIORMExtensions.ClientSession).filter(
+            ITSRestAPIORMExtensions.ClientSession.PersonID == id_of_user)
+        open_sessions = base.filter(ITSRestAPIORMExtensions.ClientSession.Active).filter(
+            ITSRestAPIORMExtensions.ClientSession.Status < 30).count()
+        active_sessions = base.filter(ITSRestAPIORMExtensions.ClientSession.Active).count()
+        return open_sessions, active_sessions, base.count()
+
+    @staticmethod
+    def remove_unnecessary_user_logins(company_id, id_of_user, session_deleted=False):
+        # CHG-001 (decision 62, §4.3d), three tiers:
+        # - an open session: the login is kept;
+        # - no open session, but an active (finished) session: the login is removed, the person stays active;
+        # - no active session: the login is removed and the person is archived (as before);
+        # - session_deleted and no session left at all: the person is deleted, unless still a group member.
+        delete_person = False
         with ITSRestAPIDB.session_scope(company_id) as clientsession:
             with ITSRestAPIDB.session_scope("") as mastersession:
-                temp_sessions = clientsession.query(ITSRestAPIORMExtensions.ClientSession).filter(
-                    ITSRestAPIORMExtensions.ClientSession.PersonID == id_of_user).filter(
-                    ITSRestAPIORMExtensions.ClientSession.Active).count()
-                temp_session_tests = clientsession.query(ITSRestAPIORMExtensions.ClientSessionTest).filter(
-                    ITSRestAPIORMExtensions.ClientSessionTest.PersID == id_of_user).filter(
-                    ITSRestAPIORMExtensions.ClientSessionTest.Status < 30).count()
-                if temp_session_tests == 0 and temp_sessions == 0:
-                    # no tests to take for this person any more, remove the login
+                open_sessions, active_sessions, all_sessions = ORMExtendedFunctions.person_session_counts(clientsession, id_of_user)
+                if open_sessions == 0:
+                    # no tests to take for this person any more, remove the login (never the login of a consultant)
                     mastersession.query(ITSRestAPIORMExtensions.SecurityUser).filter(
-                        ITSRestAPIORMExtensions.SecurityUser.ID == id_of_user).delete()
+                        ITSRestAPIORMExtensions.SecurityUser.ID == id_of_user).filter(
+                        ITSRestAPIORMExtensions.SecurityUser.IsOfficeUser == False).delete()
 
-                    person = clientsession.query(ITSRestAPIORMExtensions.ClientPerson).filter(
-                        ITSRestAPIORMExtensions.ClientPerson.ID == id_of_user).first()
-                    if person is not None:
-                        person.Active = False
+                    if active_sessions == 0:
+                        person = clientsession.query(ITSRestAPIORMExtensions.ClientPerson).filter(
+                            ITSRestAPIORMExtensions.ClientPerson.ID == id_of_user).first()
+                        if person is not None:
+                            person.Active = False
+                            group_member = clientsession.query(ITSRestAPIORMExtensions.ClientGroupMember).filter(
+                                ITSRestAPIORMExtensions.ClientGroupMember.PersonID == id_of_user).count() > 0
+                            delete_person = session_deleted and all_sessions == 0 and not group_member
+        if delete_person:
+            # the same as /persons/<id> DELETE for a person without sessions
+            with ITSRestAPIDB.session_scope(company_id) as clientsession:
+                clientsession.query(ITSRestAPIORMExtensions.ClientSessionTest).filter(
+                    ITSRestAPIORMExtensions.ClientSessionTest.PersID == id_of_user).delete()
+                clientsession.query(ITSRestAPIORMExtensions.ClientPerson).filter(
+                    ITSRestAPIORMExtensions.ClientPerson.ID == id_of_user).delete()
+            app_log.info('Person %s of company %s deleted with its last session', id_of_user, company_id)
+
+    @staticmethod
+    def company_allows_public_sessions(company_id):
+        # CHG-001 (decision 23): the organisation's right to public sessions, read from the master database
+        with ITSRestAPIDB.session_scope("") as mastersession:
+            company = mastersession.query(ITSRestAPIORMExtensions.SecurityCompany).filter(
+                ITSRestAPIORMExtensions.SecurityCompany.ID == company_id).first()
+            return company is not None and bool(company.AllowPublicSessions)
+
+    # CHG-001 (decision 61, §4.3c): session types a candidate takes; group records and public sessions are not counted
+    open_session_counted_types = [0, 3, 1001, 1002, 1003]
+
+    @staticmethod
+    def open_sessions_limit_reached(company_id):
+        """Returns (limit_reached, max_open_sessions). MaxOpenSessions 0 or less means no limit."""
+        with ITSRestAPIDB.session_scope("") as mastersession:
+            company = mastersession.query(ITSRestAPIORMExtensions.SecurityCompany).filter(
+                ITSRestAPIORMExtensions.SecurityCompany.ID == company_id).first()
+            max_open = 0 if company is None else int(company.MaxOpenSessions or 0)
+        if max_open <= 0:
+            return False, max_open
+        with ITSRestAPIDB.session_scope(company_id) as clientsession:
+            open_count = clientsession.query(ITSRestAPIORMExtensions.ClientSession).filter(
+                ITSRestAPIORMExtensions.ClientSession.Active == True).filter(
+                ITSRestAPIORMExtensions.ClientSession.Status < 30).filter(
+                ITSRestAPIORMExtensions.ClientSession.SessionType.in_(ORMExtendedFunctions.open_session_counted_types)).count()
+        return open_count >= max_open, max_open
 
     @staticmethod
     def remove_unused_user_logins(company_id):
@@ -829,19 +889,24 @@ class ORMExtendedFunctions:
 
     # reactivate archived login ITSEncrypt.decrypt_string(user_found.Password)
     def reactivate_archived_user_logins(company_id, id_of_user):
+        # CHG-001 (decision 62, §4.3d): the same tiers as remove_unnecessary_user_logins. An active session makes the
+        # person active again; only an open session (active, Status < 30) brings the login back when it is gone.
         with ITSRestAPIDB.session_scope(company_id) as clientsession:
-            temp_sessions = clientsession.query(ITSRestAPIORMExtensions.ClientSession).filter(
-                ITSRestAPIORMExtensions.ClientSession.PersonID == id_of_user).filter(
-                ITSRestAPIORMExtensions.ClientSession.Active).count()
-            temp_session_tests = clientsession.query(ITSRestAPIORMExtensions.ClientSessionTest).filter(
-                ITSRestAPIORMExtensions.ClientSessionTest.PersID == id_of_user).filter(
-                ITSRestAPIORMExtensions.ClientSessionTest.Status < 30).count()
-            if temp_session_tests > 0 or temp_sessions > 0:
-                # there are tests to take for this person , reactivate the login
+            open_sessions, active_sessions, all_sessions = ORMExtendedFunctions.person_session_counts(clientsession, id_of_user)
+            if active_sessions > 0:
                 person = clientsession.query(ITSRestAPIORMExtensions.ClientPerson).filter(
                     ITSRestAPIORMExtensions.ClientPerson.ID == id_of_user).first()
                 if person is not None:
                     person.Active = True
 
-                    ITSRestAPILogin.create_or_update_testrun_user(id_of_user, company_id, person.EMail, ITSEncrypt.decrypt_string(person.Password),
-                                                  True, False)
+                    if open_sessions > 0:
+                        with ITSRestAPIDB.session_scope("") as mastersession:
+                            login_exists = mastersession.query(ITSRestAPIORMExtensions.SecurityUser).filter(
+                                ITSRestAPIORMExtensions.SecurityUser.ID == id_of_user).count() > 0
+                        if not login_exists:
+                            try:
+                                password = ITSEncrypt.decrypt_string(person.Password)
+                            except Exception:
+                                password = ""
+                            ITSRestAPILogin.create_or_update_testrun_user(id_of_user, company_id, person.EMail, password,
+                                                          True, False)

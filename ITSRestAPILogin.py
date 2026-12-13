@@ -161,7 +161,7 @@ def check_if_user_account_is_valid(user_id):
     try:
         with connection.connect() as connection:
             result = connection.exec_driver_sql(
-                'select "CompanyID" from "SecurityUsers" where "Email" = %(user_id)s and "EndDateLicense" > now()',
+                'select "CompanyID" from "SecurityUsers" where "Email" = %(user_id)s and "EndDateLicense" > now() and "Active"',
                 dict(user_id=user_id))
             for recs in result:
                 last_logged_in_user_id = user_id
@@ -432,6 +432,21 @@ def create_or_update_testrun_user(user_guid, company_id, user_id, new_password, 
             session.add(new_user)
 
     return new_password
+
+def generate_api_secret():
+    # CHG-001: a client secret for an API user (type 2), 256 bits, shown once
+    return secrets.token_urlsafe(32)
+
+def hash_api_secret(secret, user_guid):
+    # CHG-001: the secret is stored as sha512(secret + user id), the same way as a password
+    return generate_hashed_password(secret, user_guid)
+
+def delete_tokens_of_user(email, company_id):
+    # CHG-001: remove the login tokens of an archived type 1 user
+    with ITSRestAPIDB.session_scope("") as session:
+        session.query(ITSRestAPIORMExtensions.SecurityWebSessionToken).filter(
+            ITSRestAPIORMExtensions.SecurityWebSessionToken.UserID == email).filter(
+            ITSRestAPIORMExtensions.SecurityWebSessionToken.CompanyID == company_id).delete()
 
 def delete_login(user_guid):
     with ITSRestAPIDB.session_scope("") as session:

@@ -354,6 +354,10 @@ class ClientSession(Base):
                              server_default=text("('{00000000-0000-0000-0000-000000000000}')"))
     EmailNotificationIncludeResults = Column(Boolean, nullable=False, server_default=text("False"))
     PluginData = Column(UnicodeText, nullable=False, server_default=text("('{}')"))
+    # CHG-001 (MIGRATEDB35): result of the callback; time of the last RetrieveSession (hidden)
+    CallbackResult = Column(UnicodeText, nullable=False, server_default=text("('')"))
+    RetrievedAt = Column(DateTimeFormatted(timezone=False), nullable=True)
+    RetrievedHtmlAt = Column(DateTimeFormatted(timezone=False), nullable=True)
 
 class Report(Base):
     __tablename__ = 'Reports'
@@ -434,6 +438,11 @@ class SecurityCompany(Base):
     ExitURL = Column(Unicode(255))
     PluginData = Column(UnicodeText, nullable=False, server_default=text("('{}')"))
     Generation = Column(Integer, nullable=False, server_default=text("((1))"))
+    # CHG-001 (MIGRATEDB35): organisation rights and settings
+    AllowPublicSessions = Column(Boolean, nullable=False, server_default=text("False"))
+    AllowExternalAPI = Column(Boolean, nullable=False, server_default=text("False"))
+    MaxOpenSessions = Column(Integer, nullable=False, server_default=text("((100))"))
+    CallbackURL = Column(UnicodeText, nullable=False, server_default=text("('')"))
 
 
 class SecurityCreditGrant(Base):
@@ -579,6 +588,12 @@ class SecurityUser(Base):
     HasEducationalOfficeAccess = Column(Boolean, nullable=False, server_default=text("False"))
     CurrentPersonalCreditLevel = Column(Integer, nullable=False, server_default=text("((0))"))
     PluginData = Column(UnicodeText, nullable=False, server_default=text("('{}')"))
+    # CHG-001 (MIGRATEDB35): 1 = regular user, 2 = API user, 3 = public session e-mail address
+    UserType = Column(SmallInteger, nullable=False, server_default=text("((1))"))
+    ApiSecretHash = Column(UnicodeText, nullable=False, server_default=text("('')"))
+    ApiSecretCreated = Column(DateTimeFormatted(timezone=False), nullable=True)
+    ApiSecretHash2 = Column(UnicodeText, nullable=False, server_default=text("('')"))
+    ApiSecretCreated2 = Column(DateTimeFormatted(timezone=False), nullable=True)
 
 class SecurityWebSessionToken(Base):
     __tablename__ = 'SecurityWebSessionTokens'

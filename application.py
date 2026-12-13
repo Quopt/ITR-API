@@ -416,6 +416,11 @@ def login():
                     .filter(ITSRestAPIORMExtensions.SecurityUser.IsTestTakingUser == True)\
                     .filter(ITSRestAPIORMExtensions.SecurityUser.IsOfficeUser == False).first()
 
+                # CHG-001 P3: only organisations with the right to public sessions (decision 6)
+                if not ORMExtendedFunctions.company_allows_public_sessions(tempUser.CompanyID):
+                    app_log.warning('Poll login refused, no public sessions for company %s', tempUser.CompanyID)
+                    return 'Public sessions are not available for this organisation.', 403
+
                 with ITSRestAPIDB.session_scope(tempUser.CompanyID) as session_customer:
                     tempCustomerUser = session_customer.query(ITSRestAPIORMExtensions.ClientPerson).filter(
                     ITSRestAPIORMExtensions.ClientPerson.ID == tempSession.PersonID).first()
@@ -1340,7 +1345,7 @@ def group_session_delete(identity):
                 #connection.execution_options(isolation_level="AUTOCOMMIT").execute(tempStr)
 
             for checkuser in users_to_check:
-                ORMExtendedFunctions.remove_unnecessary_user_logins(company_id, checkuser)
+                ORMExtendedFunctions.remove_unnecessary_user_logins(company_id, checkuser, session_deleted=True)
         finally:
             connection.close()
 
@@ -1437,6 +1442,10 @@ def sessions_get_id(identity):
                 token = request.headers['SessionID']
                 company_id, user_id, token_validated, token_session_id = ITSRestAPILogin.get_info_with_session_token(
                     token)
+                # CHG-001 P4: no new session from a public session without the right
+                if not ORMExtendedFunctions.company_allows_public_sessions(company_id):
+                    app_log.warning('Public session start refused, no public sessions for company %s session %s', company_id, identity)
+                    return 'Public sessions are not available for this organisation.', 403
                 new_session_id = token_session_id
                 ORMExtendedFunctions.clone_session(company_id, identity, new_session_id, 1, " " + datetime.now().strftime("%d-%b-%Y %H:%M"))
 
@@ -1480,6 +1489,29 @@ def sessions_get_id(identity):
             allowed_fields_to_update = 'Status,SessionState,StartedAt,EndedAt,PluginData'
 
         if office_user:
+            # CHG-001 (decision 61, §4.3c): a new session or a new group is refused when the organisation has reached
+            # MaxOpenSessions. Members of a group, public sessions and existing sessions are never refused.
+            new_session_type = str(data_dict.get("SessionType", ""))
+            counted_or_group = new_session_type in [str(x) for x in ORMExtendedFunctions.open_session_counted_types] + ["100", "1000"]
+            group_member = str(data_dict.get("GroupSessionID", "") or "").strip("{}") not in ("", "00000000-0000-0000-0000-000000000000")
+            if counted_or_group and not group_member:
+                with ITSRestAPIDB.session_scope(company_id) as check_session:
+                    existing_session = check_session.query(ITSRestAPIORMExtensions.ClientSession).filter(
+                        ITSRestAPIORMExtensions.ClientSession.ID == identity).count()
+                if existing_session == 0:
+                    limit_reached, max_open = ORMExtendedFunctions.open_sessions_limit_reached(company_id)
+                    if limit_reached:
+                        app_log.warning('New session refused, %s open sessions reached for company %s', max_open, company_id)
+                        return "Maximum number of open sessions reached (" + str(max_open) + "). Finish or archive sessions first.", 429
+        if office_user:
+            # CHG-001 P1: a new public session only with the right (decision 23)
+            if str(data_dict.get("SessionType", "")) in ("200", "1200"):
+                with ITSRestAPIDB.session_scope(company_id) as check_session:
+                    existing_public = check_session.query(ITSRestAPIORMExtensions.ClientSession).filter(
+                        ITSRestAPIORMExtensions.ClientSession.ID == identity).count()
+                if existing_public == 0 and not ORMExtendedFunctions.company_allows_public_sessions(company_id):
+                    app_log.warning('New public session refused, no public sessions for company %s session %s', company_id, identity)
+                    return 'Public sessions are not available for this organisation.', 403
             # check if there is a short login code. If so AND this is a group session type (200 or 1200) then save the session in the master database as well.
             if ( str(data_dict["SessionType"]) == "200" or str(data_dict["SessionType"]) == "1200" ) and (str(data_dict["ShortLoginCode"]) != ""):
                 ITSRestAPIORMExtensions.ClientSession().change_single_object(request,
@@ -1946,26 +1978,95 @@ def logins_get_id(identity):
         except:
             pass
 
-        # decrypt the API key if present
-        if is_password_manager:
-            temp_return = json.loads(to_return.data)
-            try:
-                temp_return['APIKey'] = ITSEncrypt.decrypt_string(temp_return['APIKey'])
-                to_return = json.dumps(temp_return)
-            except:
-                pass
-
         return to_return
     elif request.method == 'POST':
         with ITSRestAPIDB.session_scope(company_id) as clientsession:
+            # CHG-001: user types. 1 = regular user, 2 = API user, 3 = public session e-mail address.
+            # Types 2 and 3 exist only in the customer database (decision 55).
+            request.get_data()
+            try:
+                type_body = json.loads(request.data)
+            except:
+                return "Invalid request", 400
+            existing_user = clientsession.query(ITSRestAPIORMExtensions.SecurityUser).filter(
+                ITSRestAPIORMExtensions.SecurityUser.ID == identity).first()
+            try:
+                if existing_user is not None:
+                    user_type = int(existing_user.UserType)
+                    if int(type_body.get('UserType', user_type)) != user_type:
+                        return "The type of an existing user cannot be changed", 400
+                else:
+                    user_type = int(type_body.get('UserType', 1))
+            except:
+                return "Invalid user type", 400
+            if user_type not in (1, 2, 3):
+                return "Invalid user type", 400
+            if user_type in (2, 3):
+                with ITSRestAPIDB.session_scope("") as mastersession:
+                    type_company = mastersession.query(ITSRestAPIORMExtensions.SecurityCompany).filter(
+                        ITSRestAPIORMExtensions.SecurityCompany.ID == company_id).first()
+                    allow_external_api = type_company is not None and type_company.AllowExternalAPI
+                    allow_public_sessions = type_company is not None and type_company.AllowPublicSessions
+                if user_type == 2 and not allow_external_api:
+                    return "The external API is not available for this organisation", 403
+                if user_type == 3 and not allow_public_sessions:
+                    return "Public sessions are not available for this organisation", 403
+                # no rights, no password, default password expiration (licence end date stays, decision 68)
+                for type_flag in ['IsMasterUser', 'IsTestTakingUser', 'IsOfficeUser', 'IsOrganisationSupervisor',
+                                  'IsTestAuthor', 'IsReportAuthor', 'IsTestScreenTemplateAuthor', 'IsPasswordManager',
+                                  'IsResearcher', 'IsTranslator', 'MayOrderCredits', 'HasPersonalCreditPool',
+                                  'HasTestingOfficeAccess', 'HasEducationalOfficeAccess']:
+                    type_body[type_flag] = False
+                type_body['Password'] = ""
+                type_body.pop('PasswordExpirationDate', None)
+            if user_type == 2:
+                try:
+                    uuid.UUID(str(identity))
+                except:
+                    return "The ID of an API user must be a GUID", 400
+                # the client id is the user id; the e-mail field plays no role for an API user
+                type_body['Email'] = str(identity)
+            if user_type == 3:
+                consultant_with_address = clientsession.query(ITSRestAPIORMExtensions.SecurityUser).filter(
+                    ITSRestAPIORMExtensions.SecurityUser.Email == str(type_body.get('Email', ''))).filter(
+                    ITSRestAPIORMExtensions.SecurityUser.UserType == 1).filter(
+                    ITSRestAPIORMExtensions.SecurityUser.ID != identity).count()
+                if consultant_with_address > 0:
+                    return "This address already belongs to a consultant", 400
+            if user_type == 1:
+                new_email = str(type_body.get('Email', ''))
+                if new_email != "" and (existing_user is None or existing_user.Email != new_email):
+                    # the address becomes a consultant: remove it from the public session e-mail addresses
+                    type3_rows = clientsession.query(ITSRestAPIORMExtensions.SecurityUser).filter(
+                        ITSRestAPIORMExtensions.SecurityUser.Email == new_email).filter(
+                        ITSRestAPIORMExtensions.SecurityUser.UserType == 3).all()
+                    for type3_row in type3_rows:
+                        new_audit_trail = ITSRestAPIORMExtensions.ClientAuditLog()
+                        new_audit_trail.ID = uuid.uuid4()
+                        new_audit_trail.ObjectID = type3_row.ID
+                        new_audit_trail.CompanyID = company_id
+                        new_audit_trail.UserID = id_of_user
+                        new_audit_trail.ObjectType = 3  # 3 = user (CHG-001)
+                        new_audit_trail.OldData = '{ "Email": ' + json.dumps(new_email) + ', "UserType": 3 }'
+                        new_audit_trail.NewData = ""
+                        new_audit_trail.AuditMessage = "Public session e-mail address removed, it now belongs to a consultant"
+                        new_audit_trail.MessageID = 2  # 2 = public session e-mail address removed
+                        new_audit_trail.CreateDate = datetime.now(timezone.utc)
+                        clientsession.add(new_audit_trail)
+                        clientsession.delete(type3_row)
+                    clientsession.flush()
+            type_body['UserType'] = user_type
+            request.data = json.dumps(type_body)
+
             # clientsession = sessionmaker(bind=ITSRestAPIDB.get_db_engine_connection_client(company_id))()
             # make sure that a new account cannot be added when the system is already at the maximum amount of consultants
             max_number_of_consultants = ITSRestAPISettings.get_setting_for_customer(company_id,
                                                                                     'MAXNUMBEROFCONSULTANTS', True, "")
-            if max_number_of_consultants != "":
+            if max_number_of_consultants != "" and user_type == 1:
                 max_number_of_consultants = int(max_number_of_consultants)
                 if max_number_of_consultants >= 0:
-                    consultant_count = clientsession.query(ITSRestAPIORMExtensions.SecurityUser).count()
+                    consultant_count = clientsession.query(ITSRestAPIORMExtensions.SecurityUser).filter(
+                        ITSRestAPIORMExtensions.SecurityUser.UserType == 1).count()
                     if (consultant_count >= max_number_of_consultants):
                         # check if this is a new account, in that case abort
                         consultant_to_add_check = clientsession.query(ITSRestAPIORMExtensions.SecurityUser).filter(
@@ -2009,14 +2110,9 @@ def logins_get_id(identity):
             if consultant.IsOrganisationSupervisor:
                 AllowedFieldsToChange.remove('IsMasterUser')
 
-            # encrypt the API key if present
-            request.get_data()
-            if is_password_manager:
-                temp_param = json.loads(request.data)
-                temp_param['APIKey'] = ITSEncrypt.encrypt_string(temp_param['APIKey'])
-                request.data = json.dumps(temp_param)
-            else:
-                AllowedFieldsToChange.remove('APIKey')
+            # CHG-001: the old API key is no longer used; the API secret is only set by /logins/<id>/apisecret
+            for not_changeable in ['APIKey', 'ApiSecretHash', 'ApiSecretCreated', 'ApiSecretHash2', 'ApiSecretCreated2']:
+                AllowedFieldsToChange.remove(not_changeable)
 
             # check if the password is present and can be updated
             temp_param = ITSHelpers.Empty()
@@ -2029,13 +2125,18 @@ def logins_get_id(identity):
                 else:
                     return "The password should be at least 10 characters long", 404
 
-            # save the user to the master database
-            ITSRestAPIORMExtensions.SecurityUser().change_single_object(request,
-                                                                        ITR_minimum_access_levels.regular_office_user,
-                                                                        identity, ",".join(AllowedFieldsToChange), True)
+            # save the user to the master database (types 2 and 3 never, decision 55)
+            if user_type == 1:
+                ITSRestAPIORMExtensions.SecurityUser().change_single_object(request,
+                                                                            ITR_minimum_access_levels.regular_office_user,
+                                                                            identity, ",".join(AllowedFieldsToChange), True)
 
-            if len(password) >= 10:
-                ITSRestAPILogin.update_user_password(temp_param["Email"], password)
+                if len(password) >= 10:
+                    ITSRestAPILogin.update_user_password(temp_param["Email"], password)
+
+                # an archived user is logged out (CHG-001)
+                if temp_param.get("Active", True) is False:
+                    ITSRestAPILogin.delete_tokens_of_user(temp_param["Email"], company_id)
 
             # never save the password in the clients database
             try:
@@ -2049,12 +2150,77 @@ def logins_get_id(identity):
                                                                                identity,
                                                                                ",".join(AllowedFieldsToChange))
     elif request.method == 'DELETE':
-        ITSRestAPIORMExtensions.SecurityUser().delete_single_object(request,
-                                                                    ITR_minimum_access_levels.regular_office_user,
-                                                                    identity, True)
+        delete_user_type = 1
+        with ITSRestAPIDB.session_scope(company_id) as clientsession:
+            user_to_delete = clientsession.query(ITSRestAPIORMExtensions.SecurityUser).filter(
+                ITSRestAPIORMExtensions.SecurityUser.ID == identity).first()
+            if user_to_delete is not None:
+                delete_user_type = user_to_delete.UserType
+        if delete_user_type == 1:
+            ITSRestAPIORMExtensions.SecurityUser().delete_single_object(request,
+                                                                        ITR_minimum_access_levels.regular_office_user,
+                                                                        identity, True)
         return ITSRestAPIORMExtensions.SecurityUser().delete_single_object(request,
                                                                            ITR_minimum_access_levels.regular_office_user,
                                                                            identity)
+
+
+@app.route('/logins/<identity>/apisecret', methods=['POST'])
+@app.route('/logins/<identity>/apisecret/<slot>', methods=['POST', 'DELETE'])
+def logins_apisecret(identity, slot="1"):
+    # CHG-001: generate (POST) or delete (DELETE) a client secret of an API user (type 2). Shown once, stored hashed,
+    # only in the customer database (decision 55). Only organisation supervisors and master users (D4).
+    # An API user has two secrets, slot 1 and slot 2, both valid, so a secret can be replaced without downtime
+    # (owner 2026-12-13). Without a slot the call is for slot 1.
+    token = request.headers['SessionID']
+    company_id, user_id, token_validated, token_session_id = ITSRestAPILogin.get_info_with_session_token(token)
+    if company_id == "":
+        return "This API is only available to logged in office users", 403
+    id_of_user, master_user, test_taking_user, organisation_supervisor_user, author_user, author_report_user, author_test_screen_templates_user, translator_user, office_user, is_password_manager, is_researcher = ITSRestAPILogin.get_id_of_user_with_token_and_company_id(
+        user_id, company_id)
+    if not organisation_supervisor_user and not master_user:
+        return "You are not allowed to generate an API secret", 403
+    try:
+        uuid.UUID(str(identity))
+    except:
+        return "API user not found", 404
+    if str(slot) not in ("1", "2"):
+        return "Unknown secret slot, use 1 or 2", 404
+    hash_field = "ApiSecretHash" if str(slot) == "1" else "ApiSecretHash2"
+    created_field = "ApiSecretCreated" if str(slot) == "1" else "ApiSecretCreated2"
+    delete = request.method == "DELETE"
+    with ITSRestAPIDB.session_scope(company_id) as clientsession:
+        api_user = clientsession.query(ITSRestAPIORMExtensions.SecurityUser).filter(
+            ITSRestAPIORMExtensions.SecurityUser.ID == identity).filter(
+            ITSRestAPIORMExtensions.SecurityUser.UserType == 2).first()
+        if api_user is None:
+            return "API user not found", 404
+        if delete:
+            new_secret = ""
+            setattr(api_user, hash_field, "")
+            setattr(api_user, created_field, None)
+        else:
+            new_secret = ITSRestAPILogin.generate_api_secret()
+            setattr(api_user, hash_field, ITSRestAPILogin.hash_api_secret(new_secret, api_user.ID))
+            setattr(api_user, created_field, datetime.now(timezone.utc).replace(tzinfo=None))
+        new_audit_trail = ITSRestAPIORMExtensions.ClientAuditLog()
+        new_audit_trail.ID = uuid.uuid4()
+        new_audit_trail.ObjectID = api_user.ID
+        new_audit_trail.CompanyID = company_id
+        new_audit_trail.UserID = id_of_user
+        new_audit_trail.ObjectType = 3  # 3 = user (CHG-001)
+        new_audit_trail.OldData = ""
+        new_audit_trail.NewData = ""
+        new_audit_trail.AuditMessage = ("API secret " + str(slot) + " deleted") if delete else ("New API secret " + str(slot) + " generated")
+        new_audit_trail.MessageID = 2 if delete else 1  # 1 = API secret generated, 2 = API secret deleted
+        new_audit_trail.CreateDate = datetime.now(timezone.utc)
+        clientsession.add(new_audit_trail)
+        client_id = str(api_user.ID)
+    if delete:
+        app_log.info('API secret %s deleted for API user %s of company %s', slot, client_id, company_id)
+        return jsonify({"ClientID": client_id, "Slot": int(slot)}), 200
+    app_log.info('New API secret %s generated for API user %s of company %s', slot, client_id, company_id)
+    return jsonify({"ClientID": client_id, "Slot": int(slot), "ClientSecret": new_secret}), 200
 
 
 @app.route('/logins/currentuser/companies', methods=['GET'])
@@ -2774,6 +2940,10 @@ def send_mail_consultant(sessionid):
                 ITSRestAPIORMExtensions.SecurityUser.Email == consultantmail,
                 ITSRestAPIORMExtensions.SecurityUser.EndDateLicense > sql_func.now()).first()
 
+            # CHG-001 (decision 56): a type 3 address only when active; API users never
+            if consultant is not None and (consultant.UserType == 2 or (consultant.UserType == 3 and not consultant.Active)):
+                consultant = None
+
             if consultant is not None:
                 # get the session results data
                 this_session = session.query(ITSRestAPIORMExtensions.ClientSession).filter(
@@ -2788,7 +2958,8 @@ def send_mail_consultant(sessionid):
                     json_results[str(this_test_result.TestID)+'.Scores'] = json.loads(this_test_result.Scores)
                     json_results[str(this_test_result.TestID)+'.Results'] = json.loads(this_test_result.Results)
 
-                    this_session.ManagedByUserID = consultant.ID
+                    if consultant.UserType == 1:
+                        this_session.ManagedByUserID = consultant.ID
 
                     # send the mail with the session results attached
                     ITSMailer.send_mail(company_id, data_dict["Subject"],

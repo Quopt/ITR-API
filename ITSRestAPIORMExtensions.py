@@ -323,7 +323,8 @@ class ClientSession(ITSRestAPIORM.ClientSession, ITSRestAPIORMExtendedFunctions.
         , "EnforceSessionEndDateTime"
         , "EmailNotificationIncludeResults"
         , "ManagedByUserID"
-        , "CreateDate"}
+        , "CreateDate"
+        , "CallbackResult"}
     sort_fields = {}
     order_fields = {}
     unified_search_fields = {"Description"
@@ -336,7 +337,9 @@ class ClientSession(ITSRestAPIORM.ClientSession, ITSRestAPIORMExtendedFunctions.
     user_limit_select_field = {}
     may_work_with_own_objects_field = "ManagedByUserID"
     pass_through_fields = {"PluginData"}
-    fields_to_be_removed = {}
+    # CHG-001: RetrievedAt and RetrievedHtmlAt are only for the external API (decision 60)
+    fields_to_be_removed = {"RetrievedAt", "RetrievedHtmlAt"}
+    fields_not_changeable = {"RetrievedAt", "RetrievedHtmlAt"}
 
     # setting for access rights to master db
     master_db_accessible = ITR_master_db_accessible.for_nobody
@@ -369,7 +372,8 @@ class SecurityCompany(ITSRestAPIORM.SecurityCompany, ITSRestAPIORMExtendedFuncti
         , "VATPercentage", "CompanyLogo", "ContactPerson", "ContactPhone", "ContactEMail"
         , "TestTakingDiscount", "CostsPerTestInUnits", "YearlyLicenseDiscount", "YearlyLicenseFee", "InvoiceCurrency"
         , "CurrentCreditLevel", "ConcurrentOpenSessions", "AllowNegativeCredits", "Active", "LicenseStartDate"
-        , "LicenseEndDate", "NoPublicTests", "ExitURL", "PricePerCreditUnit"}
+        , "LicenseEndDate", "NoPublicTests", "ExitURL", "PricePerCreditUnit"
+        , "AllowPublicSessions", "AllowExternalAPI", "MaxOpenSessions", "CallbackURL"}
     sort_fields = {}
     order_fields = {}
     unified_search_fields = {"CompanyName"
@@ -481,7 +485,8 @@ class SecurityUser(ITSRestAPIORM.SecurityUser, ITSRestAPIORMExtendedFunctions.OR
                      "IsTestScreenTemplateAuthor", "IsResearcher",
                      "IsTranslator", "IsPasswordManager", "MayOrderCredits", "MayWorkWithBatteriesOnly", "DoNotRenewLicense",
                      "Active", "UserCulture", "SessionPool", "MayWorkWithOwnObjectsOnly",
-                     "SecurityTemplateID", "HasPersonalCreditPool", "HasTestingOfficeAccess","HasEducationalOfficeAccess", "CurrentPersonalCreditLevel"}
+                     "SecurityTemplateID", "HasPersonalCreditPool", "HasTestingOfficeAccess","HasEducationalOfficeAccess", "CurrentPersonalCreditLevel",
+                     "UserType", "ApiSecretCreated", "ApiSecretCreated2"}
     sort_fields = {}
     order_fields = {}
     unified_search_fields = {"Email", "UserName", "MailAddress", "VisitingAddress", "InvoiceAddress",
@@ -490,7 +495,9 @@ class SecurityUser(ITSRestAPIORM.SecurityUser, ITSRestAPIORMExtendedFunctions.OR
     archive_field = {}
     user_limit_select_field = {}
     may_work_with_own_objects_field = ""
-    fields_to_be_removed = {"Password"}
+    # CHG-001: the API secret is stored hashed and never returned or changed by the generic save
+    fields_to_be_removed = {"Password", "ApiSecretHash", "ApiSecretHash2", "APIKey"}
+    fields_not_changeable = {"ApiSecretHash", "ApiSecretCreated", "ApiSecretHash2", "ApiSecretCreated2", "APIKey"}
     pass_through_fields = {"PluginData"}
 
     # setting for access rights to master db
