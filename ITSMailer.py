@@ -42,7 +42,8 @@ def check_for_valid_mail_adresses(somestring):
 
 
 def send_mail(customer_id, mail_subject, mail_content, to_receiver, cc_receiver="", bcc_receiver="", from_sender="",
-              files_to_attach=[], reply_to = "", consultant_id="", post_payload="{}", session_id="", data_to_attach=""):
+              files_to_attach=[], reply_to = "", consultant_id="", post_payload="{}", session_id="", data_to_attach="",
+              audit_user_id=""):
     # check if there is a generic cc adress for this company
     temp_company = ""
     temp_cc_mail = ""
@@ -165,6 +166,9 @@ def send_mail(customer_id, mail_subject, mail_content, to_receiver, cc_receiver=
                     new_audit_trail.CompanyID = '00000000-0000-0000-0000-000000000000'
                 if consultant_id != "":
                     new_audit_trail.UserID = consultant_id
+                elif audit_user_id != "":
+                    # only for the audit trail ("By who"); the SMTP settings are not read for this user
+                    new_audit_trail.UserID = audit_user_id
                 else:
                     new_audit_trail.UserID = '00000000-0000-0000-0000-000000000000'
                 new_audit_trail.ObjectType = 1001 # email

@@ -2969,10 +2969,12 @@ def send_mail_consultant(sessionid):
                         this_session.ManagedByUserID = consultant.ID
 
                     # send the mail with the session results attached
+                    # the audit trail shows the candidate whose test run asked for the mail
                     ITSMailer.send_mail(company_id, data_dict["Subject"],
                                 data_dict["Body"],
                                 data_dict["To"],
-                                data_to_attach=json.dumps(json_results))
+                                data_to_attach=json.dumps(json_results),
+                                audit_user_id=str(id_of_user))
 
         return "An email is sent when the session id and the consultant mail were valid", 200
     except Exception as e:
