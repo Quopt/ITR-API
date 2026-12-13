@@ -27,7 +27,9 @@ from ITSRestAPIORMExtendedFunctions import *
 import ITSTranslate
 import ITSHelpers
 
-def sessionTestPostTrigger(company_id, id_of_user, identity, langcode, app_instance_path, known_state=None):
+def sessionTestPostTrigger(company_id, id_of_user, identity, langcode, app_instance_path, known_state=None, credit_usage_source=""):
+    # CHG-001: credit_usage_source (for example "External API ScoreTest") is put in front of the session name of the
+    # credit usage records, so the credit usage list shows that the credits were used by an external API call
     # known_state: optional dict with Status, CurrentPage, SessionID and TestID of the session test as it was
     # just saved by the caller. For a test that is not finished (Status < 30) only these four fields are used
     # (for the audit trail), so the record does not have to be read again on every saved screen.
@@ -283,7 +285,10 @@ def sessionTestPostTrigger(company_id, id_of_user, identity, langcode, app_insta
                                 newinvoicelog.TotalTicks = totalCosts
                                 newinvoicelog.UsageDateTime = datetime.now(timezone.utc)
                                 newinvoicelog.SessionID = json_session_obj["ID"]
-                                newinvoicelog.SessionName = json_session_obj["Description"]
+                                credit_usage_session_name = str(json_session_obj["Description"] or "")
+                                if credit_usage_source != "":
+                                    credit_usage_session_name = (credit_usage_source + ": " + credit_usage_session_name)[:200]
+                                newinvoicelog.SessionName = credit_usage_session_name
                                 newinvoicelog.UserName = json_person_obj["EMail"]
                                 newinvoicelogM = ITSRestAPIORMExtensions.SecurityCreditUsage()
                                 newinvoicelogM.ID = uuid.uuid4()
@@ -295,7 +300,7 @@ def sessionTestPostTrigger(company_id, id_of_user, identity, langcode, app_insta
                                 newinvoicelogM.TotalTicks = totalCosts
                                 newinvoicelogM.UsageDateTime = datetime.now(timezone.utc)
                                 newinvoicelogM.SessionID = json_session_obj["ID"]
-                                newinvoicelogM.SessionName = json_session_obj["Description"]
+                                newinvoicelogM.SessionName = credit_usage_session_name
                                 newinvoicelogM.UserName = "*ANONIMISED*"
 
                                 # store in master and client db in case client messes it up by hand
