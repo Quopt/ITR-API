@@ -807,17 +807,20 @@ class ORMExtendedFunctions:
         return open_sessions, active_sessions, base.count()
 
     @staticmethod
-    def remove_unnecessary_user_logins(company_id, id_of_user, session_deleted=False):
+    def remove_unnecessary_user_logins(company_id, id_of_user, session_deleted=False, keep_login_while_active=False):
         # CHG-001 (decision 62, §4.3d), three tiers:
         # - an open session: the login is kept;
         # - no open session, but an active (finished) session: the login is removed, the person stays active;
         # - no active session: the login is removed and the person is archived (as before);
         # - session_deleted and no session left at all: the person is deleted, unless still a group member.
+        # CHG-001 (decision 72): keep_login_while_active keeps the login of the second tier. Used when the candidate
+        # finishes a session: the test screen still needs the login for the end report and the MailTo mail; the
+        # login is removed at the candidate's logout (/logout) instead.
         delete_person = False
         with ITSRestAPIDB.session_scope(company_id) as clientsession:
             with ITSRestAPIDB.session_scope("") as mastersession:
                 open_sessions, active_sessions, all_sessions = ORMExtendedFunctions.person_session_counts(clientsession, id_of_user)
-                if open_sessions == 0:
+                if open_sessions == 0 and (active_sessions == 0 or not keep_login_while_active):
                     # no tests to take for this person any more, remove the login (never the login of a consultant)
                     mastersession.query(ITSRestAPIORMExtensions.SecurityUser).filter(
                         ITSRestAPIORMExtensions.SecurityUser.ID == id_of_user).filter(

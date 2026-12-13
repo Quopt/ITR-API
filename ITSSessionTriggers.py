@@ -408,7 +408,9 @@ def sessionPostTrigger(company_id, id_of_user, identity, data_dict, request, lan
                                 "\r\n\r\n%s" % url_to_click,
                                 temp_session.EMailNotificationAdresses, session_id=data_dict["ID"], consultant_id=id_of_user)
 
-            ORMExtendedFunctions.remove_unnecessary_user_logins(company_id, temp_session.PersonID)
+            # CHG-001 (decision 72): the candidate just finished; the login goes at logout, after the end report
+            ORMExtendedFunctions.remove_unnecessary_user_logins(company_id, temp_session.PersonID,
+                                                                keep_login_while_active=True)
 
             # Save an audit trail record
             new_audit_trail = ITSRestAPIORMExtensions.ClientAuditLog()

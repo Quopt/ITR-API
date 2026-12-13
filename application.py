@@ -694,6 +694,13 @@ def logout():
                 new_audit_trail.CreateDate = datetime.now(timezone.utc)
                 qry_session.add(new_audit_trail)
 
+                is_candidate = qry_session.query(ITSRestAPIORMExtensions.ClientPerson).filter(
+                    ITSRestAPIORMExtensions.ClientPerson.ID == id_of_user).count() > 0
+
+            # CHG-001 (decision 72): a candidate with nothing left to take loses the login at logout (decision 62)
+            if is_candidate:
+                ORMExtendedFunctions.remove_unnecessary_user_logins(company_id, id_of_user)
+
         ITSRestAPILogin.delete_session_token(token)
         return "User has been logged out", 200
     else:
