@@ -50,6 +50,7 @@ def session_scope(company_id, create_db_if_it_does_not_exist = True):
 database_version_checked = False
 version_checked_databases = []
 db_engines_created = {}
+migration_lock_engines = {}  # CHG-005: engines without a pool, for the migration lock only
 sem = threading.Semaphore()
 
 def get_db_engine_connection_master():
@@ -129,6 +130,28 @@ def get_db_engine_connection(db_name="", create_db_if_it_does_not_exist = True):
 
     # check for correct database version
     if not database_version_checked:
+        # CHG-005 §4.3c: only one process or thread at a time checks and migrates this database. Without the
+        # lock the internal API, the public API (and with CHG-005 several API processes) could run the same
+        # migration script at the same time. The lock is a PostgreSQL advisory lock in this database, held on
+        # a connection of its own; whoever waited reads DBVersion again below and finds nothing left to do.
+        # If the database does not exist yet the connect fails and the code below creates it as before.
+        # The lock connection comes from an engine without a pool (NullPool): threads that wait for the lock
+        # must not hold connections of the normal pool, which the migrating thread needs.
+        migration_lock_conn = None
+        try:
+            if db_full_connect_string not in migration_lock_engines:
+                migration_lock_engines[db_full_connect_string] = sqlalchemy.create_engine(db_full_connect_string, poolclass=NullPool)
+            migration_lock_conn = migration_lock_engines[db_full_connect_string].connect()
+            migration_lock_conn.exec_driver_sql("select pg_advisory_lock(hashtext('ITR database migration'))")
+            migration_lock_conn.rollback()
+        except Exception:
+            if migration_lock_conn is not None:
+                try:
+                    migration_lock_conn.invalidate()
+                    migration_lock_conn.close()
+                except Exception:
+                    pass
+            migration_lock_conn = None
         try:
             with db_engine_object.engine.begin() as conn:
                 useTableSpace = ITSRestAPISettings.get_setting("USETABLESPACE")
@@ -161,6 +184,19 @@ def get_db_engine_connection(db_name="", create_db_if_it_does_not_exist = True):
                 lines = traceback.format_exception(exc_type, exc_value, exc_traceback)
                 app_log.info('Exception on db version check %s', ''.join(' ' + line for line in lines))
             #sem.release()
+        finally:
+            if migration_lock_conn is not None:
+                try:
+                    migration_lock_conn.exec_driver_sql("select pg_advisory_unlock(hashtext('ITR database migration'))")
+                    migration_lock_conn.rollback()
+                    migration_lock_conn.close()
+                except Exception:
+                    # never give a connection that may still hold the lock back to the pool
+                    try:
+                        migration_lock_conn.invalidate()
+                        migration_lock_conn.close()
+                    except Exception:
+                        pass
 
     # The engine is cached in db_engines_created and shared by all requests, so its connection pool must stay.
     # Do not call dispose() here: in SQLAlchemy 2.0 it replaces the pool on every call, which made

@@ -69,12 +69,28 @@ def init():
     log_handler = RotatingFileHandler(log_file, mode=filemode, maxBytes=5 * 1024 * 1024,
                                      backupCount=log_handler_backup_count, encoding=None, delay=0)
     log_handler.setFormatter(log_formatter)
-    log_handler.setLevel(logging.INFO)
 
-    ttylog.setLevel(logging.INFO)
+    # Log level from the server setting LOG_LEVEL (CHG-006): DEBUG, INFO, WARNING or ERROR. Read at
+    # start only, so a change needs a server restart, like LOG_HANDLER_BACKUP_COUNT. Empty or unknown
+    # means INFO, the level used before this setting existed. Both APIs use this module, so the
+    # setting applies to the internal and the public API. With WARNING or ERROR the request lines
+    # ("Method called ..., Timing ...") are no longer written, because they are logged at INFO.
+    log_level = logging.INFO
+    try:
+        log_level_setting = ITSRestAPISettings.get_setting_for_customer("", "LOG_LEVEL", False, "")
+    except:
+        log_level_setting = None
+    if log_level_setting == "":
+        ITSRestAPISettings.write_setting("", "LOG_LEVEL", "INFO", True)
+    elif log_level_setting is not None:
+        log_level = {'DEBUG': logging.DEBUG, 'INFO': logging.INFO, 'WARNING': logging.WARNING,
+                     'ERROR': logging.ERROR}.get(str(log_level_setting).strip().upper(), logging.INFO)
+    log_handler.setLevel(log_level)
+
+    ttylog.setLevel(log_level)
     ttylog.setFormatter(log_formatter)
 
-    app_log.setLevel(logging.INFO)
+    app_log.setLevel(log_level)
 
     app_log.addHandler(log_handler)
     app_log.addHandler(ttylog)

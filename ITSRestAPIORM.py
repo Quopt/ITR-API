@@ -306,6 +306,8 @@ class ClientSessionTest(Base):
     WarningTime = Column(DateTimeFormatted(timezone=False), nullable=False, server_default=text("('2000-01-01 04:00:00 -1:00')"))
     Billed = Column(Boolean, nullable=False, server_default=text("False"))
     PluginData = Column(UnicodeText, nullable=False, server_default=text("('{}')"))
+    # CHG-005: save counter of the candidate's web client, for ordered screen saves (MIGRATEDB36.SQL)
+    Generation = Column(BigInteger, nullable=False, server_default=text("1"))
 
     ClientSession = relationship('ITSRestAPIORMExtensions.ClientSession', single_parent=True, backref=backref("children", cascade="all,delete"))
     #ClientSession = relationship('ITSRestAPIORMExtensions.ClientSession', single_parent=True, cascade='all, delete-orphan') xxx

@@ -24,6 +24,11 @@ from flask import *
 import traceback
 import uuid
 
+
+class SaveIgnored(Exception):
+    # Raised by an object's before_post to skip a post without an error (CHG-005, ordered screen saves).
+    pass
+
 class ITR_minimum_access_levels(Enum):
     for_all = 0
     test_taking_user = 1
@@ -612,6 +617,10 @@ class ORMExtendedFunctions:
                         located_object.before_post(request, required_minimum_access_level, id_to_find)
                     except AttributeError:
                         pass
+                    except SaveIgnored:
+                        # CHG-005: the object decided this post is older than what is stored; nothing is written
+                        qry_session.rollback()
+                        return "IGNORED", 200
                     except Exception as error:
                         # log the message
                         app_log.error("Internal server error 500 test could not be saved before post : %s", error)

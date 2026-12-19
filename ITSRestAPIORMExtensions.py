@@ -264,6 +264,41 @@ class ClientPerson(ITSRestAPIORM.ClientPerson, ITSRestAPIORMExtendedFunctions.OR
     master_db_accessible = ITR_master_db_accessible.for_nobody
 
 class ClientSessionTest(ITSRestAPIORM.ClientSessionTest, ITSRestAPIORMExtendedFunctions.ORMExtendedFunctions):
+    def before_post(self, request, required_minimum_access_level, id_to_find):
+        # CHG-005 (CHG-004 item 28): ordered screen saves, only for the candidate's save
+        # (POST sessionteststaking sets the flag). The row is locked with SELECT ... FOR UPDATE in the same
+        # transaction that writes the post, so a second post for the same session test waits until this one
+        # is committed and then compares against its result. No extra database connection is used.
+        #   - a post with a Generation that is not higher than the stored one is ignored;
+        #   - a finished test (Status 30 or higher) is never set back to a lower status, also for a post
+        #     without Generation (an older cached web client).
+        try:
+            if not request.environ.get('ITR_ORDERED_SESSIONTEST_SAVE', False):
+                return
+        except Exception:
+            return
+        sess = object_session(self)
+        if sess is None:
+            return
+        stored = sess.query(ITSRestAPIORM.ClientSessionTest.Generation, ITSRestAPIORM.ClientSessionTest.Status).filter(
+            ITSRestAPIORM.ClientSessionTest.ID == id_to_find).with_for_update().first()
+        if stored is None:
+            return
+        data_dict = json.loads(request.data)
+        posted_generation = data_dict.get("Generation", None)
+        try:
+            posted_generation = int(posted_generation) if posted_generation is not None else None
+        except (TypeError, ValueError):
+            posted_generation = None
+        if posted_generation is not None and stored[0] is not None and posted_generation <= int(stored[0]):
+            raise ITSRestAPIORMExtendedFunctions.SaveIgnored()
+        try:
+            posted_status = data_dict.get("Status", None)
+            if posted_status is not None and int(stored[1]) >= 30 and int(posted_status) < 30:
+                raise ITSRestAPIORMExtendedFunctions.SaveIgnored()
+        except (TypeError, ValueError):
+            pass
+
     # add additional fields
     identity_field = "ID"
     default_order_by_field = "SessionID, Sequence"

@@ -1203,10 +1203,18 @@ def sessionteststaking_get_id(sessionid, identity):
         if str(jsonObj["PersID"]) != str(id_of_user) or str(jsonObj["SessionID"]) != str(sessionid):
             return  "Session cannot be updated as test taking user", 404
 
+        # CHG-005 (CHG-004 item 28): ordered screen saves. The web client posts the whole session test on
+        # every screen change without waiting for the answer, so under load an older post can arrive after a
+        # newer one. ClientSessionTest.before_post (ITSRestAPIORMExtensions.py) locks the row and ignores
+        # an older post; see there. An ignored post answers 200 "IGNORED" and does not run the trigger
+        # (no audit record, no billing). A post without Generation is processed as before.
+        request.environ['ITR_ORDERED_SESSIONTEST_SAVE'] = True
         to_return = ITSRestAPIORMExtensions.ClientSessionTest().change_single_object(request,
                                                                                      ITR_minimum_access_levels.test_taking_user,
                                                                                      identity,
-                                                                                     'Results,Scores,TestStart,TestEnd,PercentageOfQuestionsAnswered,TotalTestTime,Status,CurrentPage,TotalPages,PluginData')
+                                                                                     'Results,Scores,TestStart,TestEnd,PercentageOfQuestionsAnswered,TotalTestTime,Status,CurrentPage,TotalPages,PluginData,Generation')
+        if isinstance(to_return, tuple) and len(to_return) == 2 and to_return[0] == "IGNORED":
+            return to_return
 
         # the saved state is known here, so the trigger does not need to read the record again for an unfinished test
         known_state = None

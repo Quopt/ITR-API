@@ -4,8 +4,12 @@
 # The database password is not stored in this file: it is read from the environment variable
 # PG_PASSWORD, which the Docker stack passes from its .env file to the API containers.
 # A literal password in an existing application.cfg keeps working.
+# The password is URL-encoded, because DBCONNECTSTRING is part of a database URL: characters such
+# as @ / : # % ? would otherwise break it (CHG-004 item 3). SQLAlchemy decodes it again, and a
+# password without such characters stays exactly the same.
 import os
-DBCONNECTSTRING = 'postgres:' + os.environ.get('PG_PASSWORD', '') + '@itr-postgresql${INSTANCE_SUFFIX}:5432/'
+import urllib.parse
+DBCONNECTSTRING = 'postgres:' + urllib.parse.quote(os.environ.get('PG_PASSWORD', ''), safe='') + '@itr-postgresql${INSTANCE_SUFFIX}:5432/'
 DBENGINE = 'postgresql+psycopg2://'
 DBPREFIX = '$DBPREFIX'
 DBFOLDER = ''
